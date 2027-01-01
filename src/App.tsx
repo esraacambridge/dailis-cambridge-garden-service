@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -84,6 +84,13 @@ const fallbackServiceDescriptions: Record<string, string> = {
 
 const marketingSources = ['Google Search', 'Google Maps', 'Facebook', 'Instagram', 'TikTok', 'Recommendation from a Friend', 'Returning Customer', 'Leaflet / Flyer', 'Other'];
 const statusOptions: Booking['status'][] = ['New', 'Pending', 'Confirmed', 'Completed', 'Cancelled'];
+
+type UploadedProjectImage = {
+  file: File;
+  image_type: ProjectImage['image_type'];
+  storage_path: string;
+  row?: ProjectImage;
+};
 
 function getRoute() {
   const path = window.location.pathname.replace(/\/$/, '') || '/';
@@ -351,6 +358,13 @@ function AdminApp({ settings, services }: { settings: WebsiteSettings | null; se
   const [beforeFiles, setBeforeFiles] = useState<File[]>([]);
   const [afterFiles, setAfterFiles] = useState<File[]>([]);
   const [galleryFiles, setGalleryFiles] = useState<File[]>([]);
+  const projectImageUploadsRef = useRef<UploadedProjectImage[]>([]);
+  const projectImageUploadTasks = useRef(new Map<File, Partial<Record<ProjectImage['image_type'], Promise<UploadedProjectImage>>>>());
+  const [projectImageUploadCount, setProjectImageUploadCount] = useState(0);
+  const [projectImageUploadError, setProjectImageUploadError] = useState('');
+  const [projectPublishing, setProjectPublishing] = useState(false);
+  const projectPublishingRef = useRef(false);
+  const projectFileSelectionRevision = useRef<Record<ProjectImage['image_type'], number>>({ before: 0, after: 0, gallery: 0 });
   const [settingsForm, setSettingsForm] = useState({ businessName: settings?.business_name ?? 'Dailis Cambridge Garden Services', ownerName: settings?.owner_name ?? 'Dailis', phone: settings?.phone ?? PHONE, email: settings?.email ?? EMAIL, location: settings?.location ?? 'Cambridge, United Kingdom' });
   const [adminNotice, setAdminNotice] = useState('');
 
@@ -394,38 +408,131 @@ function AdminApp({ settings, services }: { settings: WebsiteSettings | null; se
     const { error } = await supabase.from('bookings').delete().eq('id', booking.id);
     if (!error) { setBookings(current => current.filter(item => item.id !== booking.id)); setSelectedBooking(null); setAdminNotice('Booking deleted.'); }
   };
-  const uploadProjectFiles = async (projectId: string, files: File[], type: ProjectImage['image_type'], startOrder: number) => {
-    const rows: { project_id: string; image_type: ProjectImage['image_type']; storage_path: string; sort_order: number; pair_key: string | null }[] = [];
-    for (const [index, file] of files.entries()) {
-      const name = file.name.toLowerCase().replace(/[^a-z0-9.-]+/g, '-');
-      const path = `${projectId}/${Date.now()}-${index}-${name}`;
-      const upload = await supabase.storage.from('project-images').upload(path, file, { upsert: false, contentType: file.type });
-      if (upload.error) throw upload.error;
-      rows.push({ project_id: projectId, image_type: type, storage_path: path, sort_order: startOrder + index, pair_key: type === 'before' || type === 'after' ? String(startOrder + index) : null });
+  const uploadProjectFile = (file: File, type: ProjectImage['image_type'], revision: number): Promise<UploadedProjectImage> => {
+    const uploaded = projectImageUploadsRef.current.find(item => item.file === file && item.image_type === type);
+    if (uploaded) return Promise.resolve(uploaded);
+    const tasks = projectImageUploadTasks.current.get(file) ?? {};
+    if (tasks[type]) return tasks[type]!;
+    setProjectImageUploadCount(count => count + 1);
+    const task = (async () => {
+      const optimised = await optimiseImage(file);
+      const name = optimised.name.toLowerCase().replace(/[^a-z0-9.-]+/g, '-');
+      const path = `pending/${crypto.randomUUID()}-${name}`;
+      const result = await supabase.storage.from('project-images').upload(path, optimised, { upsert: false, contentType: optimised.type });
+      if (result.error) throw result.error;
+      const image = { file, image_type: type, storage_path: path };
+      if (projectFileSelectionRevision.current[type] !== revision) {
+        const { error } = await supabase.storage.from('project-images').remove([path]);
+        if (error) console.error('stale project image cleanup failed', error);
+        return image;
+      }
+      projectImageUploadsRef.current = [...projectImageUploadsRef.current.filter(item => item.file !== file || item.image_type !== type), image];
+      return image;
+    })().catch(error => {
+      setProjectImageUploadError('One or more images could not be uploaded. Your selections are kept; try again.');
+      throw error;
+    }).finally(() => {
+      const currentTasks = projectImageUploadTasks.current.get(file);
+      if (currentTasks) {
+        delete currentTasks[type];
+        if (!Object.keys(currentTasks).length) projectImageUploadTasks.current.delete(file);
+      }
+      setProjectImageUploadCount(count => Math.max(0, count - 1));
+    });
+    tasks[type] = task;
+    projectImageUploadTasks.current.set(file, tasks);
+    return task;
+  };
+  const uploadProjectFiles = (files: File[], type: ProjectImage['image_type']) => {
+    const revision = projectFileSelectionRevision.current[type];
+    return Promise.all(files.map(file => uploadProjectFile(file, type, revision)));
+  };
+  const selectProjectFiles = (type: ProjectImage['image_type'], files: File[]) => {
+    projectFileSelectionRevision.current[type] += 1;
+    const discarded = projectImageUploadsRef.current.filter(item => item.image_type === type && !item.row);
+    projectImageUploadsRef.current = projectImageUploadsRef.current.filter(item => item.image_type !== type);
+    setProjectImageUploadError('');
+    if (discarded.length) {
+      void supabase.storage.from('project-images').remove(discarded.map(item => item.storage_path)).then(({ error }) => {
+        if (error) console.error('unused project image cleanup failed', error);
+      });
     }
-    if (rows.length) { const result = await supabase.from('project_images').insert(rows); if (result.error) throw result.error; }
-    return rows;
+    void uploadProjectFiles(files, type).catch(error => console.error('project image upload failed', error));
   };
   const saveProject = async (event: FormEvent) => {
-    event.preventDefault(); setAdminNotice('');
+    event.preventDefault();
+    if (projectPublishingRef.current) return;
+    projectPublishingRef.current = true;
+    setProjectPublishing(true);
+    setAdminNotice('');
     try {
-      let projectId = projectForm.id;
-      const payload = { title: projectForm.title, service_id: projectForm.serviceId, description: projectForm.description, location: projectForm.location, project_date: projectForm.date || null, display_type: projectForm.displayType, is_published: projectForm.published, show_on_home: projectForm.showOnHome };
+      const form = projectForm;
+      const imageTypes: ProjectImage['image_type'][] = form.displayType === 'Before & After' ? ['before', 'after'] : ['gallery'];
+      const selectedFiles: Record<ProjectImage['image_type'], File[]> = { before: beforeFiles, after: afterFiles, gallery: galleryFiles };
+      const uploadedImages = (await Promise.all(imageTypes.map(type => uploadProjectFiles(selectedFiles[type], type)))).flat();
+      setProjectImageUploadError('');
+      const existing = projects.find(project => project.id === form.id);
+      const existingImageCount = existing?.project_images?.length ?? projectImageUploadsRef.current.filter(item => item.row).length;
+      const coverPath = uploadedImages[0]?.storage_path ?? existing?.cover_image_path ?? null;
+      const projectId = form.id;
+      const payload = { title: form.title, service_id: form.serviceId, description: form.description, location: form.location, project_date: form.date || null, display_type: form.displayType, cover_image_path: coverPath, is_published: existing?.is_published ?? false, show_on_home: form.showOnHome };
+      let savedProjectData: Project;
       if (projectId) {
-        const result = await supabase.from('projects').update(payload).eq('id', projectId);
+        const result = await supabase.from('projects').update(payload).eq('id', projectId).select('*').single();
         if (result.error) throw result.error;
+        savedProjectData = result.data as Project;
       } else {
-        const result = await supabase.from('projects').insert(payload).select('id').maybeSingle();
-        if (result.error || !result.data) throw result.error ?? new Error('Project could not be created');
-        projectId = result.data.id;
+        const result = await supabase.from('projects').insert(payload).select('*').single();
+        if (result.error) throw result.error;
+        savedProjectData = result.data as Project;
+        setProjectForm(current => ({ ...current, id: savedProjectData.id }));
       }
-      const existingCount = projects.find(project => project.id === projectId)?.project_images?.length ?? 0;
-      const rows = [...(projectForm.displayType === 'Before & After' ? await uploadProjectFiles(projectId, beforeFiles, 'before', existingCount) : []), ...(projectForm.displayType === 'Before & After' ? await uploadProjectFiles(projectId, afterFiles, 'after', existingCount) : []), ...(projectForm.displayType === 'Gallery Only' ? await uploadProjectFiles(projectId, galleryFiles, 'gallery', existingCount) : [])];
-      if (rows[0]) await supabase.from('projects').update({ cover_image_path: rows[0].storage_path }).eq('id', projectId);
+      const newImages = uploadedImages.filter(image => !image.row);
+      let insertedImages: ProjectImage[] = [];
+      if (newImages.length) {
+        const nextOrder: Record<ProjectImage['image_type'], number> = { before: 0, after: 0, gallery: 0 };
+        const rows = newImages.map(image => {
+          const index = nextOrder[image.image_type]++;
+          const sortOrder = existingImageCount + index;
+          return { project_id: savedProjectData.id, image_type: image.image_type, storage_path: image.storage_path, sort_order: sortOrder, pair_key: image.image_type === 'gallery' ? null : String(sortOrder) };
+        });
+        const result = await supabase.from('project_images').insert(rows).select('*');
+        if (result.error) throw result.error;
+        insertedImages = result.data as ProjectImage[];
+        const insertedByPath = new Map(insertedImages.map(image => [image.storage_path, image]));
+        projectImageUploadsRef.current = projectImageUploadsRef.current.map(image => {
+          const insertedImage = insertedByPath.get(image.storage_path);
+          return insertedImage ? { ...image, row: insertedImage } : image;
+        });
+      }
+      if (savedProjectData.is_published !== form.published) {
+        const result = await supabase.from('projects').update({ is_published: form.published }).eq('id', savedProjectData.id).select('*').single();
+        if (result.error) throw result.error;
+        savedProjectData = result.data as Project;
+      }
+      const allProjectImages = [...(existing?.project_images ?? []), ...projectImageUploadsRef.current.flatMap(image => image.row ? [image.row] : [])];
+      const updatedProject: Project = {
+        ...savedProjectData,
+        services: services.find(service => service.id === savedProjectData.service_id) ? {
+          name: services.find(service => service.id === savedProjectData.service_id)!.name,
+          slug: services.find(service => service.id === savedProjectData.service_id)!.slug,
+        } : null,
+        project_images: [...new Map([...allProjectImages, ...insertedImages].map(image => [image.id, image])).values()],
+      };
+      setProjects(current => current.some(project => project.id === updatedProject.id)
+        ? current.map(project => project.id === updatedProject.id ? updatedProject : project)
+        : [updatedProject, ...current]);
       setBeforeFiles([]); setAfterFiles([]); setGalleryFiles([]); setProjectForm({ id: '', title: '', serviceId: services[0]?.id ?? '', description: '', location: 'Cambridge', date: '', displayType: 'Gallery Only', published: false, showOnHome: false });
-      setAdminNotice(projectForm.published ? 'Project published to the website.' : 'Project saved in your dashboard.');
-      await loadAdmin();
-    } catch (error) { console.error('project save failed', error); setAdminNotice('The project could not be saved. Please check the details and try again.'); }
+      projectImageUploadsRef.current = [];
+      setProjectImageUploadError('');
+      setAdminNotice(form.published ? 'Project published successfully' : 'Project saved successfully.');
+    } catch (error) {
+      console.error('project save failed', error);
+      setAdminNotice('Project could not be saved. Your details and uploaded images are kept; please try again.');
+    } finally {
+      projectPublishingRef.current = false;
+      setProjectPublishing(false);
+    }
   };
   const editProject = (project: Project) => setProjectForm({ id: project.id, title: project.title, serviceId: project.service_id, description: project.description, location: project.location, date: project.project_date ?? '', displayType: project.display_type, published: project.is_published, showOnHome: project.show_on_home });
   const deleteProject = async (project: Project) => { if (!window.confirm(`Delete ${project.title}?`)) return; const result = await supabase.from('projects').delete().eq('id', project.id); if (!result.error) { await supabase.storage.from('project-images').remove((project.project_images ?? []).map(image => image.storage_path)); setProjects(current => current.filter(item => item.id !== project.id)); setAdminNotice('Project deleted.'); } };
@@ -433,7 +540,7 @@ function AdminApp({ settings, services }: { settings: WebsiteSettings | null; se
   const uploadLogo = async (file: File) => { const name = `logo/${Date.now()}-${file.name.toLowerCase().replace(/[^a-z0-9.-]+/g, '-')}`; const upload = await supabase.storage.from('site-assets').upload(name, file, { upsert: false, contentType: file.type }); if (!upload.error) { await supabase.from('website_settings').update({ logo_path: name }).eq('id', true); setAdminNotice('Logo updated across the website.'); } };
   if (!sessionReady || loading) return <section className="admin-loading"><LoaderCircle className="spin" size={26} /><p>Loading your dashboard</p></section>;
   if (!isAdmin) return <AdminLogin onAuthenticated={() => void loadAdmin()} />;
-  return <div className="admin-shell"><aside className="admin-sidebar"><div className="admin-side-brand"><span className="admin-logo-mark"><Leaf size={20} /></span><span><strong>Cambridge Garden</strong><small>Admin workspace</small></span></div><div className="admin-nav"><button className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')}><BarChart3 size={18} /> Overview</button><button className={tab === 'bookings' ? 'active' : ''} onClick={() => setTab('bookings')}><CalendarDays size={18} /> Bookings{stats.new > 0 && <b>{stats.new}</b>}</button><button className={tab === 'projects' ? 'active' : ''} onClick={() => setTab('projects')}><ImagePlus size={18} /> Our work</button><button className={tab === 'services' ? 'active' : ''} onClick={() => setTab('services')}><Sparkles size={18} /> Services</button><button className={tab === 'areas' ? 'active' : ''} onClick={() => setTab('areas')}><MapPin size={18} /> Service areas</button><button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}><Settings size={18} /> Website settings</button></div><div className="admin-side-footer"><button onClick={() => navigate('/')}><ArrowLeft size={16} /> View website</button><button onClick={() => void supabase.auth.signOut().then(() => navigate('/admin'))}><LockKeyhole size={16} /> Sign out</button></div></aside><main className="admin-main"><div className="admin-topbar"><div><p className="admin-kicker">Cambridge Garden / {tab}</p><h1>{tab === 'overview' ? 'Good morning, Dailis.' : tab === 'bookings' ? 'Booking requests' : tab === 'projects' ? 'Our work' : tab === 'services' ? 'Services' : tab === 'areas' ? 'Service areas' : 'Website settings'}</h1></div><div className="admin-top-actions"><span className="admin-status"><span /> Live website</span><button onClick={() => void loadAdmin()} aria-label="Refresh dashboard"><LoaderCircle size={18} /></button></div></div>{adminNotice && <div className="admin-notice"><Check size={16} /> {adminNotice}<button onClick={() => setAdminNotice('')}><X size={15} /></button></div>}{adminError && <div className="error-message">{adminError}</div>}{tab === 'overview' && <AdminOverview stats={stats} bookings={bookings} sourceStats={sourceStats} projects={projects} messages={messages} onOpenBooking={booking => { setTab('bookings'); void openBooking(booking); }} />}{tab === 'bookings' && <AdminBookings bookings={bookings} selectedBooking={selectedBooking} bookingPhotos={bookingPhotos} onOpen={booking => void openBooking(booking)} onUpdate={updateBooking} onDelete={booking => void deleteBooking(booking)} />}{tab === 'projects' && <AdminProjects projects={projects} services={services} form={projectForm} setForm={setProjectForm} beforeFiles={beforeFiles} setBeforeFiles={setBeforeFiles} afterFiles={afterFiles} setAfterFiles={setAfterFiles} galleryFiles={galleryFiles} setGalleryFiles={setGalleryFiles} onSave={saveProject} onEdit={editProject} onDelete={project => void deleteProject(project)} />}{tab === 'services' && <AdminServices services={services} onSaved={() => void loadAdmin()} onNotice={setAdminNotice} />}{tab === 'areas' && <AdminAreas areas={areas} onSaved={() => void loadAdmin()} onNotice={setAdminNotice} />}{tab === 'settings' && <AdminSettings settingsForm={settingsForm} setSettingsForm={setSettingsForm} onSave={saveSettings} onLogo={uploadLogo} />}</main></div>;
+  return <div className="admin-shell"><aside className="admin-sidebar"><div className="admin-side-brand"><span className="admin-logo-mark"><Leaf size={20} /></span><span><strong>Cambridge Garden</strong><small>Admin workspace</small></span></div><div className="admin-nav"><button className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')}><BarChart3 size={18} /> Overview</button><button className={tab === 'bookings' ? 'active' : ''} onClick={() => setTab('bookings')}><CalendarDays size={18} /> Bookings{stats.new > 0 && <b>{stats.new}</b>}</button><button className={tab === 'projects' ? 'active' : ''} onClick={() => setTab('projects')}><ImagePlus size={18} /> Our work</button><button className={tab === 'services' ? 'active' : ''} onClick={() => setTab('services')}><Sparkles size={18} /> Services</button><button className={tab === 'areas' ? 'active' : ''} onClick={() => setTab('areas')}><MapPin size={18} /> Service areas</button><button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}><Settings size={18} /> Website settings</button></div><div className="admin-side-footer"><button onClick={() => navigate('/')}><ArrowLeft size={16} /> View website</button><button onClick={() => void supabase.auth.signOut().then(() => navigate('/admin'))}><LockKeyhole size={16} /> Sign out</button></div></aside><main className="admin-main"><div className="admin-topbar"><div><p className="admin-kicker">Cambridge Garden / {tab}</p><h1>{tab === 'overview' ? 'Good morning, Dailis.' : tab === 'bookings' ? 'Booking requests' : tab === 'projects' ? 'Our work' : tab === 'services' ? 'Services' : tab === 'areas' ? 'Service areas' : 'Website settings'}</h1></div><div className="admin-top-actions"><span className="admin-status"><span /> Live website</span><button onClick={() => void loadAdmin()} aria-label="Refresh dashboard"><LoaderCircle size={18} /></button></div></div>{adminNotice && <div className="admin-notice"><Check size={16} /> {adminNotice}<button onClick={() => setAdminNotice('')}><X size={15} /></button></div>}{adminError && <div className="error-message">{adminError}</div>}{tab === 'overview' && <AdminOverview stats={stats} bookings={bookings} sourceStats={sourceStats} projects={projects} messages={messages} onOpenBooking={booking => { setTab('bookings'); void openBooking(booking); }} />}{tab === 'bookings' && <AdminBookings bookings={bookings} selectedBooking={selectedBooking} bookingPhotos={bookingPhotos} onOpen={booking => void openBooking(booking)} onUpdate={updateBooking} onDelete={booking => void deleteBooking(booking)} />}{tab === 'projects' && <AdminProjects projects={projects} services={services} form={projectForm} setForm={setProjectForm} beforeFiles={beforeFiles} setBeforeFiles={setBeforeFiles} afterFiles={afterFiles} setAfterFiles={setAfterFiles} galleryFiles={galleryFiles} setGalleryFiles={setGalleryFiles} uploadCount={projectImageUploadCount} uploadError={projectImageUploadError} publishing={projectPublishing} onFilesSelected={selectProjectFiles} onSave={saveProject} onEdit={editProject} onDelete={project => void deleteProject(project)} />}{tab === 'services' && <AdminServices services={services} onSaved={() => void loadAdmin()} onNotice={setAdminNotice} />}{tab === 'areas' && <AdminAreas areas={areas} onSaved={() => void loadAdmin()} onNotice={setAdminNotice} />}{tab === 'settings' && <AdminSettings settingsForm={settingsForm} setSettingsForm={setSettingsForm} onSave={saveSettings} onLogo={uploadLogo} />}</main></div>;
 }
 
 function AdminOverview({ stats, bookings, sourceStats, projects, messages, onOpenBooking }: { stats: { total: number; new: number; pending: number; confirmed: number; completed: number; cancelled: number }; bookings: Booking[]; sourceStats: { source: string; count: number }[]; projects: Project[]; messages: ContactMessage[]; onOpenBooking: (booking: Booking) => void }) {
@@ -449,14 +556,30 @@ function AdminBookings({ bookings, selectedBooking, bookingPhotos, onOpen, onUpd
   return <div className="admin-content"><div className="admin-toolbar"><div className="search-input"><Search size={17} /><input placeholder="Search bookings" value={search} onChange={event => setSearch(event.target.value)} /></div><select value={filter} onChange={event => setFilter(event.target.value)}><option>All</option>{statusOptions.map(status => <option key={status}>{status}</option>)}</select></div><div className="booking-management-grid"><section className="admin-panel booking-table-panel"><div className="table-heading"><span>{filtered.length} booking{filtered.length === 1 ? '' : 's'}</span><span>Newest first</span></div><div className="booking-table">{filtered.map(booking => <button className={selectedBooking?.id === booking.id ? 'booking-table-row selected' : 'booking-table-row'} key={booking.id} onClick={() => onOpen(booking)}><span className="booking-row-main"><strong>{booking.full_name}</strong><small>{booking.reference} · {booking.services?.name ?? 'Service'}</small></span><span><strong>{booking.preferred_date ? new Date(booking.preferred_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'To be agreed'}</strong><small>{booking.preferred_time ?? 'Flexible'}</small></span><span className={`status-pill status-${booking.status.toLowerCase()}`}>{booking.status}</span></button>)}{!filtered.length && <div className="panel-empty">No bookings match your search.</div>}</div></section>{selectedBooking ? <section className="admin-panel booking-detail"><div className="detail-top"><div><p className="panel-kicker">{selectedBooking.reference}</p><h2>{selectedBooking.full_name}</h2></div><button onClick={() => onDelete(selectedBooking)} className="icon-danger" aria-label="Delete booking"><Trash2 size={17} /></button></div><div className="booking-detail-meta"><a href={`mailto:${selectedBooking.email}`}><Mail size={15} /> {selectedBooking.email}</a><a href={`tel:${selectedBooking.phone}`}><Phone size={15} /> {selectedBooking.phone}</a><span><CalendarDays size={15} /> {selectedBooking.preferred_date ? new Date(selectedBooking.preferred_date).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : 'Appointment date to be agreed'}</span></div><label>Booking status<select value={selectedBooking.status} onChange={event => onUpdate(selectedBooking, { status: event.target.value as Booking['status'] })}>{statusOptions.map(status => <option key={status}>{status}</option>)}</select></label><div className="detail-fields"><div><small>Service</small><strong>{selectedBooking.services?.name}</strong></div><div><small>Preferred time</small><strong>{selectedBooking.preferred_time ?? 'No preference'}</strong></div><div><small>Address</small><strong>{selectedBooking.property_address ?? 'Not provided'}{selectedBooking.postcode ? `, ${selectedBooking.postcode}` : ''}</strong></div><div><small>Marketing source</small><strong>{selectedBooking.marketing_source}{selectedBooking.marketing_source_other ? ` — ${selectedBooking.marketing_source_other}` : ''}</strong></div></div><div className="detail-description"><small>Job description</small><p>{selectedBooking.job_description ?? 'No description provided.'}</p></div><label>Internal notes<textarea rows={4} defaultValue={selectedBooking.internal_notes ?? ''} onBlur={event => onUpdate(selectedBooking, { internal_notes: event.target.value })} placeholder="Notes for Dailis only" /></label>{bookingPhotos.length > 0 && <div><small className="field-label">Uploaded photos</small><div className="booking-photo-grid">{bookingPhotos.map(url => <a href={url} target="_blank" rel="noreferrer" key={url}><img src={url} alt="Customer upload" /></a>)}</div></div>}</section> : <section className="admin-panel panel-empty booking-detail-empty"><FileText size={26} /><p>Select a booking to see the full request.</p></section>}</div></div>;
 }
 
-function AdminProjects({ projects, services, form, setForm, beforeFiles, setBeforeFiles, afterFiles, setAfterFiles, galleryFiles, setGalleryFiles, onSave, onEdit, onDelete }: { projects: Project[]; services: Service[]; form: { id: string; title: string; serviceId: string; description: string; location: string; date: string; displayType: Project['display_type']; published: boolean; showOnHome: boolean }; setForm: React.Dispatch<React.SetStateAction<typeof form>>; beforeFiles: File[]; setBeforeFiles: React.Dispatch<React.SetStateAction<File[]>>; afterFiles: File[]; setAfterFiles: React.Dispatch<React.SetStateAction<File[]>>; galleryFiles: File[]; setGalleryFiles: React.Dispatch<React.SetStateAction<File[]>>; onSave: (event: FormEvent) => void; onEdit: (project: Project) => void; onDelete: (project: Project) => void }) {
-  return <div className="admin-content"><div className="projects-admin-grid"><form className="admin-panel project-form" onSubmit={onSave}><div className="panel-heading"><div><p className="panel-kicker">{form.id ? 'Edit project' : 'Add completed work'}</p><h2>{form.id ? 'Update project' : 'New project'}</h2></div><span>{form.id ? 'Editing' : 'New'}</span>{form.id && <button type="button" className="text-link" onClick={() => setForm({ id: '', title: '', serviceId: services[0]?.id ?? '', description: '', location: 'Cambridge', date: '', displayType: 'Gallery Only', published: false, showOnHome: false })}>Clear</button>}</div><label>Project title<input required value={form.title} onChange={event => setForm({ ...form, title: event.target.value })} placeholder="A tidy Cambridge garden" /></label><label>Related service<select required value={form.serviceId} onChange={event => setForm({ ...form, serviceId: event.target.value })}>{services.map(service => <option key={service.id} value={service.id}>{service.name}</option>)}</select></label><div className="form-row"><label>Location<input required value={form.location} onChange={event => setForm({ ...form, location: event.target.value })} placeholder="Cambridge" /></label><label>Project date<input type="date" value={form.date} onChange={event => setForm({ ...form, date: event.target.value })} /></label></div><label>Project description<textarea required rows={5} value={form.description} onChange={event => setForm({ ...form, description: event.target.value })} placeholder="Describe the work and the result" /></label><label>Display type<select value={form.displayType} onChange={event => setForm({ ...form, displayType: event.target.value as Project['display_type'] })} aria-label="Project display type"><option value="Before &amp; After">Before &amp; After — side-by-side comparison</option><option value="Gallery Only">Regular project — one or more images</option></select></label>{form.displayType === 'Before & After' ? <><FilePicker label="Before images" files={beforeFiles} setFiles={setBeforeFiles} /><FilePicker label="After images" files={afterFiles} setFiles={setAfterFiles} /></> : <FilePicker label="Gallery images" files={galleryFiles} setFiles={setGalleryFiles} />}<label className="publish-toggle"><input type="checkbox" checked={form.published} onChange={event => setForm({ ...form, published: event.target.checked })} /><span><strong>Publish to website</strong><small>Show this project on Our Work and its service page.</small></span></label><label className="publish-toggle"><input type="checkbox" checked={form.showOnHome} onChange={event => setForm({ ...form, showOnHome: event.target.checked })} /><span><strong>Show on homepage</strong><small>Feature this project in the homepage recent-work section.</small></span></label><Button type="submit">{form.published ? 'Save & publish project' : 'Save project'} <ArrowUpRight size={17} /></Button></form><section className="admin-panel project-library"><div className="panel-heading"><div><p className="panel-kicker">Automatic publishing</p><h2>Project library</h2></div><span>{projects.length} projects</span></div>{projects.map(project => <div className="project-admin-row" key={project.id}><img src={assetForProject(project.cover_image_path ?? project.project_images?.[0]?.storage_path ?? null)} alt="" /><div><strong>{project.title}</strong><small>{project.services?.name} · {project.location}</small></div><span className={project.is_published ? 'published-badge' : 'draft-badge'}>{project.is_published ? 'Published' : 'Draft'}</span><button onClick={() => onEdit(project)} aria-label={`Edit ${project.title}`}><Pencil size={16} /></button><button onClick={() => onDelete(project)} aria-label={`Delete ${project.title}`}><Trash2 size={16} /></button></div>)}{!projects.length && <div className="panel-empty">Your published and draft projects will appear here.</div>}</section></div></div>;
+function AdminProjects({ projects, services, form, setForm, beforeFiles, setBeforeFiles, afterFiles, setAfterFiles, galleryFiles, setGalleryFiles, uploadCount, uploadError, publishing, onFilesSelected, onSave, onEdit, onDelete }: { projects: Project[]; services: Service[]; form: { id: string; title: string; serviceId: string; description: string; location: string; date: string; displayType: Project['display_type']; published: boolean; showOnHome: boolean }; setForm: React.Dispatch<React.SetStateAction<typeof form>>; beforeFiles: File[]; setBeforeFiles: React.Dispatch<React.SetStateAction<File[]>>; afterFiles: File[]; setAfterFiles: React.Dispatch<React.SetStateAction<File[]>>; galleryFiles: File[]; setGalleryFiles: React.Dispatch<React.SetStateAction<File[]>>; uploadCount: number; uploadError: string; publishing: boolean; onFilesSelected: (type: ProjectImage['image_type'], files: File[]) => void; onSave: (event: FormEvent) => void; onEdit: (project: Project) => void; onDelete: (project: Project) => void }) {
+  return <div className="admin-content"><div className="projects-admin-grid">
+    <form className="admin-panel project-form" onSubmit={onSave}>
+      <div className="panel-heading"><div><p className="panel-kicker">{form.id ? 'Edit project' : 'Add completed work'}</p><h2>{form.id ? 'Update project' : 'New project'}</h2></div><span>{form.id ? 'Editing' : 'New'}</span>{form.id && <button type="button" className="text-link" onClick={() => setForm({ id: '', title: '', serviceId: services[0]?.id ?? '', description: '', location: 'Cambridge', date: '', displayType: 'Gallery Only', published: false, showOnHome: false })}>Clear</button>}</div>
+      <label>Project title<input required value={form.title} onChange={event => setForm({ ...form, title: event.target.value })} placeholder="A tidy Cambridge garden" /></label>
+      <label>Related service<select required value={form.serviceId} onChange={event => setForm({ ...form, serviceId: event.target.value })}>{services.map(service => <option key={service.id} value={service.id}>{service.name}</option>)}</select></label>
+      <div className="form-row"><label>Location<input required value={form.location} onChange={event => setForm({ ...form, location: event.target.value })} placeholder="Cambridge" /></label><label>Project date<input type="date" value={form.date} onChange={event => setForm({ ...form, date: event.target.value })} /></label></div>
+      <label>Project description<textarea required rows={5} value={form.description} onChange={event => setForm({ ...form, description: event.target.value })} placeholder="Describe the work and the result" /></label>
+      <label>Display type<select value={form.displayType} onChange={event => setForm({ ...form, displayType: event.target.value as Project['display_type'] })} aria-label="Project display type"><option value="Before &amp; After">Before &amp; After — side-by-side comparison</option><option value="Gallery Only">Regular project — one or more images</option></select></label>
+      {form.displayType === 'Before & After' ? <><FilePicker label="Before images" files={beforeFiles} setFiles={setBeforeFiles} onFilesSelected={files => onFilesSelected('before', files)} /><FilePicker label="After images" files={afterFiles} setFiles={setAfterFiles} onFilesSelected={files => onFilesSelected('after', files)} /></> : <FilePicker label="Gallery images" files={galleryFiles} setFiles={setGalleryFiles} onFilesSelected={files => onFilesSelected('gallery', files)} />}
+      {uploadCount > 0 && <p className="panel-kicker">Optimising and uploading images…</p>}
+      {uploadError && <div className="error-message">{uploadError}</div>}
+      <label className="publish-toggle"><input type="checkbox" checked={form.published} onChange={event => setForm({ ...form, published: event.target.checked })} /><span><strong>Publish to website</strong><small>Show this project on Our Work and its service page.</small></span></label>
+      <label className="publish-toggle"><input type="checkbox" checked={form.showOnHome} onChange={event => setForm({ ...form, showOnHome: event.target.checked })} /><span><strong>Show on homepage</strong><small>Feature this project in the homepage recent-work section.</small></span></label>
+      <Button type="submit" disabled={publishing}>{publishing ? <><LoaderCircle className="spin" size={17} /> Publishing...</> : <>{form.published ? 'Save & publish project' : 'Save project'} <ArrowUpRight size={17} /></>}</Button>
+    </form>
+    <section className="admin-panel project-library"><div className="panel-heading"><div><p className="panel-kicker">Automatic publishing</p><h2>Project library</h2></div><span>{projects.length} projects</span></div>{projects.map(project => <div className="project-admin-row" key={project.id}><img src={assetForProject(project.cover_image_path ?? project.project_images?.[0]?.storage_path ?? null)} alt="" /><div><strong>{project.title}</strong><small>{project.services?.name} · {project.location}</small></div><span className={project.is_published ? 'published-badge' : 'draft-badge'}>{project.is_published ? 'Published' : 'Draft'}</span><button onClick={() => onEdit(project)} aria-label={`Edit ${project.title}`}><Pencil size={16} /></button><button onClick={() => onDelete(project)} aria-label={`Delete ${project.title}`}><Trash2 size={16} /></button></div>)}{!projects.length && <div className="panel-empty">Your published and draft projects will appear here.</div>}</section>
+  </div></div>;
 }
 
-function FilePicker({ label, files, setFiles, single = false }: { label: string; files: File[]; setFiles: React.Dispatch<React.SetStateAction<File[]>>; single?: boolean }) {
+function FilePicker({ label, files, setFiles, single = false, onFilesSelected }: { label: string; files: File[]; setFiles: React.Dispatch<React.SetStateAction<File[]>>; single?: boolean; onFilesSelected?: (files: File[]) => void }) {
   const previews = useMemo(() => files.map(file => ({ name: file.name, url: URL.createObjectURL(file) })), [files]);
   useEffect(() => () => previews.forEach(preview => URL.revokeObjectURL(preview.url)), [previews]);
-  return <label className="file-picker"><span><ImagePlus size={18} /><strong>{label}</strong><small>{files.length ? `${files.length} selected` : single ? 'Choose an image' : 'Choose one or more images'}</small></span>{previews.length > 0 && <span className="file-previews">{previews.map(preview => <img key={preview.url} src={preview.url} alt={preview.name} />)}</span>}<input type="file" accept="image/jpeg,image/png,image/webp" multiple={!single} onChange={event => setFiles(Array.from(event.target.files ?? []))} /><Upload size={17} /></label>;
+  return <label className="file-picker"><span><ImagePlus size={18} /><strong>{label}</strong><small>{files.length ? `${files.length} selected` : single ? 'Choose an image' : 'Choose one or more images'}</small></span>{previews.length > 0 && <span className="file-previews">{previews.map(preview => <img key={preview.url} src={preview.url} alt={preview.name} />)}</span>}<input type="file" accept="image/jpeg,image/png,image/webp" multiple={!single} onChange={event => { const selected = Array.from(event.target.files ?? []); setFiles(selected); onFilesSelected?.(selected); }} /><Upload size={17} /></label>;
 }
 
 function AdminServices({ services, onSaved, onNotice }: { services: Service[]; onSaved: () => void; onNotice: (message: string) => void }) {
