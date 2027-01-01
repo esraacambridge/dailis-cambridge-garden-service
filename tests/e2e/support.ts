@@ -46,6 +46,10 @@ export type MockBackend = {
   projects: MockProject[];
   uploadedProjectImages: Array<{ path: string; contentType: string | undefined }>;
   uploadedBookingImages: Array<{ path: string; contentType: string | undefined }>;
+  uploadedServiceImages: Array<{ path: string; contentType: string | undefined }>;
+  removedServiceImages: string[];
+  serviceImageUploadFailures: number;
+  serviceImageUrl: string | null;
   bookingArguments: Array<Record<string, unknown>>;
   bookingPhotos: Array<{ id: string; booking_id: string; storage_path: string }>;
   bookings: Array<Record<string, unknown>>;
@@ -94,6 +98,10 @@ export async function installSupabaseMock(page: Page): Promise<MockBackend> {
     projects: [],
     uploadedProjectImages: [],
     uploadedBookingImages: [],
+    uploadedServiceImages: [],
+    removedServiceImages: [],
+    serviceImageUploadFailures: 0,
+    serviceImageUrl: null,
     bookingArguments: [],
     bookingPhotos: [],
     bookings: [],
@@ -155,15 +163,30 @@ export async function installSupabaseMock(page: Page): Promise<MockBackend> {
       const publicPath = path.replace('/storage/v1/object/sign/', '/storage/v1/object/public/');
       return respond({ signedURL: `${backendUrl}${publicPath}` });
     }
+    if (path === '/storage/v1/object/site-assets' && request.method() === 'DELETE') {
+      const body = request.postDataJSON() as { prefixes: string[] };
+      backend.removedServiceImages.push(...body.prefixes.filter(prefix => prefix.startsWith('services/')));
+      return respond({});
+    }
     if (path.startsWith('/storage/v1/object/')) {
       if (request.method() === 'GET') return route.fulfill({ status: 200, contentType: 'image/png', body: png });
+      if (path.includes('/site-assets/services/') && backend.serviceImageUploadFailures > 0) {
+        backend.serviceImageUploadFailures -= 1;
+        return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: 'Temporary upload failure' }) });
+      }
       const body = request.postDataBuffer()?.toString('latin1') ?? '';
       const contentType = body.match(/Content-Type:\s*(image\/[a-z0-9.+-]+)/i)?.[1].toLowerCase() ?? request.headers()['content-type'];
       if (path.includes('/booking-photos/')) backend.uploadedBookingImages.push({ path, contentType });
       if (path.includes('/project-images/')) backend.uploadedProjectImages.push({ path, contentType });
+      if (path.includes('/site-assets/services/')) backend.uploadedServiceImages.push({ path, contentType });
       return respond({});
     }
-    if (path === '/rest/v1/services') return respond([service]);
+    if (path === '/rest/v1/services' && request.method() === 'GET') return respond([{ ...service, image_url: backend.serviceImageUrl }]);
+    if (path === '/rest/v1/services' && request.method() === 'PATCH') {
+      const body = request.postDataJSON() as { image_url?: string | null };
+      backend.serviceImageUrl = body.image_url ?? null;
+      return route.fulfill({ status: 204, body: '' });
+    }
     if (path === '/rest/v1/service_areas' || path === '/rest/v1/contact_messages') return respond([]);
     if (path === '/rest/v1/bookings') return respond(backend.bookings);
     if (path === '/rest/v1/booking_photos') {

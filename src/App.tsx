@@ -970,11 +970,11 @@ function AdminServices({ services, onSaved, onNotice }: { services: Service[]; o
           {expanded === service.id && <div className="service-admin-images">
             <div className="service-image-main">
               <div className="service-image-current"><img src={service.image_url ?? LAWN_IMAGE} alt={`Current main image for ${service.name}`} /><div><strong>Main featured image</strong><small>Shown on the service card, the service page header, and its menu entry.</small></div></div>
-              <FilePicker label="Replace main image" files={mainFiles[service.id] ?? []} setFiles={files => setMainFiles(current => ({ ...current, [service.id]: files as File[] }))} single />
+              <FilePicker label="Replace main image" files={mainFiles[service.id] ?? []} setFiles={action => setMainFiles(current => ({ ...current, [service.id]: typeof action === 'function' ? action(current[service.id] ?? []) : action }))} single />
               <Button onClick={() => void replaceMainImage(service)} disabled={busy}>{busy ? <><LoaderCircle className="spin" size={15} /> Uploading</> : <>Save main image <Check size={15} /></>}</Button>
             </div>
             <div className="service-image-extra">
-              <FilePicker label="Add gallery images" files={extraFiles[service.id] ?? []} setFiles={files => setExtraFiles(current => ({ ...current, [service.id]: files as File[] }))} />
+              <FilePicker label="Add gallery images" files={extraFiles[service.id] ?? []} setFiles={action => setExtraFiles(current => ({ ...current, [service.id]: typeof action === 'function' ? action(current[service.id] ?? []) : action }))} />
               <Button onClick={() => void uploadExtraImages(service)} disabled={busy}>{busy ? <><LoaderCircle className="spin" size={15} /> Uploading</> : <>Upload gallery images <Upload size={15} /></>}</Button>
               {serviceImages.length > 0 && <div className="service-image-list">{serviceImages.map((image, index) => <div className="service-image-row" key={image.id}>
                 <img src={assetForServiceImage(image.storage_path)} alt={image.alt_text || service.name} />
