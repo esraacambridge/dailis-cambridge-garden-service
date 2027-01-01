@@ -415,6 +415,16 @@ textarea { resize:vertical; }
 .project-admin-row strong { color:var(--forest-900); overflow:hidden; font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
 .project-admin-row button { display:grid; place-items:center; padding:3px; color:var(--muted); background:transparent; }
 .project-admin-row button:hover { color:var(--forest-700); }
+.project-admin-entry { border-top:1px solid #edf1ec; }
+.project-admin-entry .project-admin-row { border-top:0; }
+.project-gallery-admin { display:flex; flex-wrap:wrap; gap:9px; padding:0 0 12px 55px; }
+.project-gallery-admin-item { width:68px; }
+.project-gallery-admin-item img { width:68px; height:56px; object-fit:cover; }
+.project-gallery-admin-item > div { display:flex; justify-content:space-between; margin-top:3px; }
+.project-gallery-admin-item button { display:grid; place-items:center; padding:3px; color:var(--muted); background:transparent; }
+.project-gallery-admin-item button:hover:not(:disabled) { color:var(--forest-700); }
+.project-gallery-admin-item button:disabled { opacity:.35; cursor:not-allowed; }
+.project-gallery-empty { padding:0 0 12px 55px; color:var(--muted); font-size:11px; }
 .published-badge, .draft-badge { padding:4px 7px; font-size:9px; font-weight:700; }
 .published-badge { color:#286338; background:#e0f3dd; }
 .draft-badge { color:#795514; background:#fff1c9; }
