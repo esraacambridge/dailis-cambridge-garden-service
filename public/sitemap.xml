@@ -1,23 +1,82 @@
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://dailiscambridgegardenservices.com/</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/about</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/services</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/our-work</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/contact</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/book</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/grass-cutting-cambridge</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/garden-clearance-cambridge</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/hedge-trimming-cambridge</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/driveway-cleaning-cambridge</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/painting-decorating-cambridge</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/weeding-cambridge</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/planting-services-cambridge</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/jet-washing-cambridge</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/fence-painting-cambridge</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/fence-repairs-cambridge</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/outdoor-cleaning-cambridge</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/waste-removal-cambridge</loc></url>
-  <url><loc>https://dailiscambridgegardenservices.com/general-maintenance-cambridge</loc></url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/about</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/services</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/our-work</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/contact</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/book</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/grass-cutting-cambridge</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/garden-clearance-cambridge</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/hedge-trimming-cambridge</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/driveway-cleaning-cambridge</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/painting-decorating-cambridge</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/weeding-cambridge</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/planting-services-cambridge</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/jet-washing-cambridge</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/fence-painting-cambridge</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/fence-repairs-cambridge</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/outdoor-cleaning-cambridge</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/waste-removal-cambridge</loc>
+  </url>
+
+  <url>
+    <loc>https://dailiscambridgegardenservices.com/general-maintenance-cambridge</loc>
+  </url>
+
 </urlset>
+```
