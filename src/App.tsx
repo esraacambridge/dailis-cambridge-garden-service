@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -244,6 +244,8 @@ function BookingPage({ services, initialSlug }: { services: Service[]; initialSl
   const [photoUploadCount, setPhotoUploadCount] = useState(0);
   const [photoActionError, setPhotoActionError] = useState('');
   const [reference, setReference] = useState('');
+  const confirmationSectionRef = useRef<HTMLElement>(null);
+  const confirmationHeadingRef = useRef<HTMLHeadingElement>(null);
   const photosRef = useRef<BookingPhotoSelection[]>([]);
   const photoUploadTasksRef = useRef(new Map<string, Promise<string>>());
   const submitInProgress = useRef(false);
@@ -264,6 +266,17 @@ function BookingPage({ services, initialSlug }: { services: Service[]; initialSl
       }
     };
   }, []);
+  useLayoutEffect(() => {
+    if (state !== 'success') return;
+    confirmationHeadingRef.current?.focus({ preventScroll: true });
+    const section = confirmationSectionRef.current;
+    if (section) {
+      window.scrollTo({
+        top: window.scrollY + section.getBoundingClientRect().top,
+        behavior: 'instant',
+      });
+    }
+  }, [state]);
   const serviceOptions = services.length ? services : serviceNames.map(([slug, name]) => ({ slug, name }));
 
   const updatePhoto = (id: string, updates: Partial<BookingPhotoSelection>) => {
@@ -366,7 +379,7 @@ function BookingPage({ services, initialSlug }: { services: Service[]; initialSl
       submitInProgress.current = false;
     }
   };
-  if (state === 'success') return <section className="booking-page section"><div className="container confirmation-card"><div className="confirmation-icon"><Check size={30} /></div><SectionEyebrow>Request received</SectionEyebrow><h1>Thank you, {form.fullName.split(' ')[0] || 'there'}.</h1><p>Your booking request has been sent to Dailis. It is not confirmed yet — Dailis will review the date and time and get back to you.</p><div className="reference-box"><span>Booking reference</span><strong>{reference}</strong></div><div className="hero-actions"><Button onClick={() => navigate('/')}>Back to home</Button><a className="button button-yellow" href={`tel:${PHONE}`}><Phone size={17} /> Call Dailis</a></div></div></section>;
+  if (state === 'success') return <section ref={confirmationSectionRef} className="booking-page section"><div className="container confirmation-card"><div className="confirmation-icon"><Check size={30} /></div><SectionEyebrow>Request received</SectionEyebrow><h1 ref={confirmationHeadingRef} tabIndex={-1}>Thank you, {form.fullName.split(' ')[0] || 'there'}.</h1><p>Your booking request has been sent to Dailis. It is not confirmed yet — Dailis will review the date and time and get back to you.</p><div className="reference-box"><span>Booking reference</span><strong>{reference}</strong></div><div className="hero-actions"><Button onClick={() => navigate('/')}>Back to home</Button><a className="button button-yellow" href={`tel:${PHONE}`}><Phone size={17} /> Call Dailis</a></div></div></section>;
   return <section className="booking-page section"><div className="container booking-layout"><div className="booking-sidebar"><SectionEyebrow>Book a service</SectionEyebrow><h1>Let's get your<br /><em>job moving.</em></h1><p>Tell us what you need. This is a booking request, not a confirmed appointment.</p><div className="booking-side-note"><CalendarDays size={20} /><span><strong>Flexible scheduling</strong>Send the job details and Dailis will agree a suitable time with you.</span></div><a className="phone-prompt" href={`tel:${PHONE}`}><Phone size={18} /><span>Prefer to talk?<strong>{PHONE}</strong></span></a></div><form className="booking-form" onSubmit={submit}><div className="form-section"><div className="form-section-title"><span>01</span><div><h2>Your details</h2><p>So Dailis knows who to contact.</p></div></div><div className="form-row"><label>Full name<input required value={form.fullName} onChange={event => setForm({ ...form, fullName: event.target.value })} placeholder="Your name" /></label><label>Email address<input required type="email" value={form.email} onChange={event => setForm({ ...form, email: event.target.value })} placeholder="you@example.com" /></label></div><div className="form-row"><label>Phone number<input required value={form.phone} onChange={event => setForm({ ...form, phone: event.target.value })} placeholder="Your phone number" /></label><label>Service<select required value={form.serviceSlug} onChange={event => setForm({ ...form, serviceSlug: event.target.value })}>{serviceOptions.map(service => <option value={service.slug} key={service.slug}>{service.name}</option>)}</select></label></div></div><div className="form-section"><div className="form-section-title"><span>02</span><div><h2>Job details</h2><p>Help us understand what you need. Timing can be agreed after your request.</p></div></div><div className="form-row"><label>Property address <span className="optional">optional</span><input value={form.address} onChange={event => setForm({ ...form, address: event.target.value })} placeholder="Street and town" /></label><label>Postcode <span className="optional">optional</span><input value={form.postcode} onChange={event => setForm({ ...form, postcode: event.target.value })} placeholder="CB1 1AA" /></label></div><label>Tell us about the job <span className="optional">optional</span><textarea rows={5} value={form.description} onChange={event => setForm({ ...form, description: event.target.value })} placeholder="What would you like help with?" /></label><div className="booking-photo-upload"><label className="upload-box"><span className="upload-icon"><Upload size={19} /></span><span><strong>Upload Photos</strong><small>Add photos of your garden (optional)</small></span><input aria-label="Upload Photos" type="file" accept="image/*,.heic,.heif,.avif,.tif,.tiff,.bmp,.svg" multiple onChange={event => { addBookingPhotos(Array.from(event.target.files ?? [])); event.currentTarget.value = ''; }} /></label>{photos.length > 0 && <div className="booking-photo-previews">{photos.map(photo => <div className="booking-photo-preview" key={photo.id}><img src={photo.previewUrl} alt="Selected garden photo" /><button type="button" onClick={() => void removeBookingPhoto(photo)} aria-label="Remove photo"><X size={15} /></button></div>)}</div>}{photoUploadCount > 0 && <progress className="booking-photo-progress" aria-label="Photo upload progress" value={photos.filter(photo => photo.path).length} max={photos.length || 1} />}{(photoActionError || photos.some(photo => photo.failed)) && <div className="error-message">{photoActionError || 'One or more photos could not be uploaded. Remove them or try again.'}</div>}</div></div><div className="form-section"><div className="form-section-title"><span>03</span><div><h2>How did you hear about us?</h2><p>This helps Dailis understand how people find Cambridge Garden.</p></div></div><select required value={form.source} onChange={event => setForm({ ...form, source: event.target.value })}><option value="">Choose one</option>{marketingSources.map(source => <option key={source}>{source}</option>)}</select>{form.source === 'Other' && <input required value={form.sourceOther} onChange={event => setForm({ ...form, sourceOther: event.target.value })} placeholder="Please tell us" />}</div>{state === 'error' && <div className="error-message">We could not send your request. Please check the form and try again, or call Dailis directly.</div>}<div className="booking-submit"><p>By sending this request, you are asking Dailis to review the job. Your appointment is only confirmed once Dailis approves it.</p><Button type="submit" disabled={state === 'sending'}>{state === 'sending' ? <><LoaderCircle className="spin" size={17} /> Sending request</> : <>Send booking request <ArrowUpRight size={17} /></>}</Button></div></form></div></section>;
 }
 

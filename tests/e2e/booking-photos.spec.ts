@@ -1,6 +1,38 @@
 import { expect, test } from '@playwright/test';
 import { imageFiles, installSupabaseMock, signInAsAdmin, svgImageFile, tiffImageFile } from './support';
 
+test('shows and focuses the saved booking confirmation from the bottom of the mobile form', async ({ page }) => {
+  const backend = await installSupabaseMock(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/book');
+  await page.getByLabel('Full name').fill('Visible Confirmation');
+  await page.getByLabel('Email address').fill('customer@example.com');
+  await page.getByLabel('Phone number').fill('01234567890');
+  await page.locator('.booking-form .form-section select').last().selectOption('Google Search');
+
+  const submitButton = page.getByRole('button', { name: /Send booking request/i });
+  await submitButton.scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await submitButton.click();
+
+  const confirmation = page.locator('.confirmation-card').locator('..');
+  const heading = page.locator('.confirmation-card h1');
+  await expect(heading).toBeFocused();
+  await expect(page.locator('.confirmation-icon')).toBeVisible();
+  await expect(page.getByText('Request received')).toBeVisible();
+  await expect(page.getByText(/not confirmed yet/)).toBeVisible();
+  await expect(page.getByText('CG-E2E1')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Back to home' })).toBeVisible();
+  await expect(confirmation.getByRole('link', { name: 'Call Dailis' })).toBeVisible();
+  const bounds = await confirmation.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return { top: rect.top, bottom: rect.bottom, height: window.innerHeight };
+  });
+  expect(bounds.top).toBeGreaterThanOrEqual(0);
+  expect(bounds.bottom).toBeLessThanOrEqual(bounds.height);
+  expect(backend.bookings).toHaveLength(1);
+});
+
 test('appends more than ten mobile photo selections and shows every saved photo to the admin', async ({ page }) => {
   const backend = await installSupabaseMock(page);
   await page.setViewportSize({ width: 390, height: 844 });
