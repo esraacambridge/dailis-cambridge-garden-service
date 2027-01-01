@@ -144,6 +144,13 @@ h3 { font-size:20px; }
 .footer-copy { color:var(--muted); max-width:260px; font-size:13px; margin:20px 0; }
 .footer-social { display:flex; gap:8px; }
 .footer-social a { display:grid; place-items:center; width:33px; height:33px; color:var(--forest-700); background:var(--cream); border-radius:50%; }
+.footer-review { width:min(100%, 360px); margin-top:22px; padding:17px; background:var(--cream); border:1px solid var(--line); border-radius:12px; }
+.site-footer .footer-review h3 { margin:0 0 7px; color:var(--forest-900); font-size:16px; }
+.footer-review p { margin:0 0 13px; color:var(--muted); font-size:12px; line-height:1.55; }
+.footer-review-button { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:42px; padding:8px 12px; color:#fff; background:var(--forest-800); border-radius:8px; font-size:12px; font-weight:700; line-height:1.35; text-align:center; transition:transform .2s ease, box-shadow .2s ease, background .2s ease; }
+.footer-review-button:hover { color:#fff; background:var(--forest-900); transform:translateY(-2px); box-shadow:0 8px 18px rgba(16,37,25,.16); }
+.footer-review-button:focus-visible { outline:2px solid var(--forest-700); outline-offset:3px; }
+.google-review-icon { flex:0 0 18px; width:18px; height:18px; padding:2px; background:#fff; border-radius:50%; }
 .site-footer h3 { color:var(--forest-900); font-size:14px; margin:7px 0 17px; letter-spacing:.02em; }
 .site-footer > .container > div > button, .site-footer > .container > div > a, .site-footer > .container > div > span { display:flex; align-items:center; gap:8px; width:max-content; margin:0 0 11px; color:var(--muted); background:transparent; font-size:13px; }
 .site-footer > .container > div > button:hover, .site-footer > .container > div > a:hover { color:var(--forest-800); }
