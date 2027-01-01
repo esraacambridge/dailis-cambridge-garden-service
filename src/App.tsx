@@ -317,7 +317,7 @@ function ProjectDetails({ project, loading }: { project: Project | null; loading
 
 function ComparisonSlider({ before, after, title }: { before: string; after: string; title: string }) {
   const [position, setPosition] = useState(50);
-  return <div className="comparison-slider"><img src={before} alt={`${title} before work`} /><div className="comparison-slider-after" style={{ width: `${position}%` }}><img src={after} alt={`${title} after work`} /></div><span className="comparison-label comparison-label-before">Before</span><span className="comparison-label comparison-label-after">After</span><input aria-label="Compare before and after images" type="range" min="0" max="100" value={position} onChange={event => setPosition(Number(event.target.value))} /></div>;
+  return <div className="comparison-slider"><img src={after} alt={`${title} after work`} /><div className="comparison-slider-before" style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }}><img src={before} alt={`${title} before work`} /></div><div className="comparison-slider-divider" style={{ left: `${position}%` }} /><span className="comparison-label comparison-label-before">Before</span><span className="comparison-label comparison-label-after">After</span><input aria-label="Compare before and after images" type="range" min="0" max="100" value={position} onChange={event => setPosition(Number(event.target.value))} /></div>;
 }
 
 function AdminLogin({ onAuthenticated }: { onAuthenticated: () => void }) {
